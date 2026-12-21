@@ -24,11 +24,9 @@ jobs:
         run: |
           ls -la app/google-services.json || (echo "MISSING app/google-services.json" && exit 1)
 
-      - name: Accept SDK licenses
-        run: |
-          yes | sdkmanager --licenses || true
-
       - name: Assemble Debug APK
+        env:
+          JAVA_OPTS: "-Xmx4g -XX:MaxMetaspaceSize=1g"
         run: |
           gradle assembleDebug --no-daemon --stacktrace
 
