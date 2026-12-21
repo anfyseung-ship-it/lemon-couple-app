@@ -62,26 +62,28 @@ fun LemonBoothApp() {
         uid = result.user?.uid
     }
 
-       DisposableEffect(uid, roomCode, dateKey) {
+         DisposableEffect(uid, roomCode, dateKey) {
         val currentUid = uid
         if (currentUid == null) {
-            onDispose { }
-        } else {
-            val docRef = db.collection("rooms").document("${roomCode}_$dateKey")
-            val reg = docRef.addSnapshotListener { snap, _ ->
-                if (snap != null && snap.exists()) {
-                    topBase64 = snap.getString("topPhoto")
-                    bottomBase64 = snap.getString("bottomPhoto")
-                    status = snap.getString("status") ?: "EMPTY"
-                } else {
-                    topBase64 = null
-                    bottomBase64 = null
-                    status = "EMPTY"
-                }
-            }
-            onDispose { reg.remove() }
+            return@DisposableEffect onDispose { }
         }
+
+        val docRef = db.collection("rooms").document("${roomCode}_$dateKey")
+        val reg = docRef.addSnapshotListener { snap, _ ->
+            if (snap != null && snap.exists()) {
+                topBase64 = snap.getString("topPhoto")
+                bottomBase64 = snap.getString("bottomPhoto")
+                status = snap.getString("status") ?: "EMPTY"
+            } else {
+                topBase64 = null
+                bottomBase64 = null
+                status = "EMPTY"
+            }
+        }
+
+        onDispose { reg.remove() }
     }
+
 
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
