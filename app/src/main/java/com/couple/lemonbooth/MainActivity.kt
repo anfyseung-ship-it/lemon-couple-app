@@ -27,8 +27,10 @@ import com.google.firebase.firestore.ktx.firestore
 import com.google.firebase.ktx.Firebase
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
-import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+
+private const val FIXED_ROOM_CODE = "COUPLE_01"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -39,6 +41,17 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun currentResetDateKey(): String {
+    // 매일 아침 8시 기준으로 하루가 넘어가도록 8시간을 빼서 날짜 키를 계산
+    val cycleDate = LocalDateTime.now().minusHours(8).toLocalDate()
+    return cycleDate.format(DateTimeFormatter.ISO_DATE)
+}
+
+private fun currentResetDateLabel(): String {
+    val cycleDate = LocalDateTime.now().minusHours(8).toLocalDate()
+    return cycleDate.format(DateTimeFormatter.ofPattern("yyyy.MM.dd"))
+}
+
 @Composable
 fun LemonBoothApp() {
     val context = LocalContext.current
@@ -46,16 +59,17 @@ fun LemonBoothApp() {
     val auth = Firebase.auth
     val db = Firebase.firestore
 
-    var roomCode by remember { mutableStateOf("LEMON01") }
     var uid by remember { mutableStateOf<String?>(null) }
 
     var topBase64 by remember { mutableStateOf<String?>(null) }
     var bottomBase64 by remember { mutableStateOf<String?>(null) }
+    var firstUid by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf("EMPTY") }
     var isUploading by remember { mutableStateOf(false) }
 
-    val dateKey = remember { LocalDate.now().format(DateTimeFormatter.ISO_DATE) }
-    val dateLabel = remember { LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy.MM.dd")) }
+    val dateKey = remember { currentResetDateKey() }
+    val dateLabel = remember { currentResetDateLabel() }
+    val docId = "${FIXED_ROOM_CODE}_$dateKey"
 
     LaunchedEffect(Unit) {
         try {
@@ -67,29 +81,31 @@ fun LemonBoothApp() {
         }
     }
 
-    LaunchedEffect(uid, roomCode, dateKey) {
+    LaunchedEffect(uid, docId) {
         if (uid == null) {
             topBase64 = null
             bottomBase64 = null
+            firstUid = null
             status = "EMPTY"
         }
     }
 
-    DisposableEffect(uid, roomCode, dateKey) {
+    DisposableEffect(uid, docId) {
         val currentUid = uid
-        val cleanRoom = roomCode.trim().uppercase()
-        if (currentUid == null || cleanRoom.isBlank()) {
+        if (currentUid == null) {
             onDispose { }
         } else {
-            val docRef = db.collection("rooms").document("${cleanRoom}_$dateKey")
+            val docRef = db.collection("rooms").document(docId)
             val reg = docRef.addSnapshotListener { snap, _ ->
                 if (snap != null && snap.exists()) {
                     topBase64 = snap.getString("topPhoto")
                     bottomBase64 = snap.getString("bottomPhoto")
+                    firstUid = snap.getString("firstUid")
                     status = snap.getString("status") ?: "EMPTY"
                 } else {
                     topBase64 = null
                     bottomBase64 = null
+                    firstUid = null
                     status = "EMPTY"
                 }
             }
@@ -99,8 +115,7 @@ fun LemonBoothApp() {
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val currentUid = uid
-        val cleanRoom = roomCode.trim().uppercase()
-        if (currentUid == null || cleanRoom.isBlank() || uri == null) return@rememberLauncherForActivityResult
+        if (currentUid == null || uri == null) return@rememberLauncherForActivityResult
 
         scope.launch {
             isUploading = true
@@ -121,12 +136,12 @@ fun LemonBoothApp() {
                     }
                 }
 
-                val docRef = db.collection("rooms").document("${cleanRoom}_$dateKey")
+                val docRef = db.collection("rooms").document(docId)
 
                 db.runTransaction { tx ->
                     val snap = tx.get(docRef)
-                    val firstUid = snap.getString("firstUid")
-                    if (!snap.exists() || firstUid.isNullOrBlank()) {
+                    val existingFirstUid = snap.getString("firstUid")
+                    if (!snap.exists() || existingFirstUid.isNullOrBlank()) {
                         tx.set(
                             docRef,
                             mapOf(
@@ -136,7 +151,7 @@ fun LemonBoothApp() {
                                 "status" to "WAITING_SECOND"
                             )
                         )
-                    } else if (firstUid != currentUid && snap.getString("bottomPhoto") == null) {
+                    } else if (existingFirstUid != currentUid && snap.getString("bottomPhoto") == null) {
                         tx.update(
                             docRef,
                             mapOf(
@@ -156,10 +171,15 @@ fun LemonBoothApp() {
         }
     }
 
-    val topBitmap = remember(topBase64) { LemonComposer.base64ToBitmap(topBase64) }
-    val bottomBitmap = remember(bottomBase64) { LemonComposer.base64ToBitmap(bottomBase64) }
-    val composedBitmap = remember(topBitmap, bottomBitmap, status, dateLabel) {
-        if (status == "COMPLETED") {
+    val isCompleted = status == "COMPLETED"
+    val topBitmap = remember(topBase64, isCompleted) {
+        if (isCompleted) LemonComposer.base64ToBitmap(topBase64) else null
+    }
+    val bottomBitmap = remember(bottomBase64, isCompleted) {
+        if (isCompleted) LemonComposer.base64ToBitmap(bottomBase64) else null
+    }
+    val composedBitmap = remember(topBitmap, bottomBitmap, isCompleted, dateLabel) {
+        if (isCompleted && topBitmap != null && bottomBitmap != null) {
             LemonComposer.composeStrip(context, topBitmap, bottomBitmap, dateLabel)
         } else {
             null
@@ -170,115 +190,123 @@ fun LemonBoothApp() {
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF121212))
-            .padding(16.dp),
+            .padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        OutlinedTextField(
-            value = roomCode,
-            onValueChange = { roomCode = it.uppercase().trim() },
-            label = { Text("커플 방 코드", color = Color.White) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
+        Text(
+            text = "LEMONBOOTH · $dateLabel",
+            color = Color(0xFFFFEB3B),
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = "매일 오전 8시 초기화",
+            color = Color(0xFFBDBDBD),
+            fontSize = 12.sp
         )
 
         Spacer(Modifier.height(12.dp))
 
+        // 인생네컷처럼 세로로 길쭉한 스트립 비율
         Box(
             modifier = Modifier
                 .weight(1f)
-                .aspectRatio(3f / 4f)
-                .background(Color.Black)
+                .aspectRatio(9f / 22f)
+                .background(Color(0xFF1C1C1C)),
+            contentAlignment = Alignment.Center
         ) {
             if (composedBitmap != null) {
                 Image(
                     bitmap = composedBitmap.asImageBitmap(),
-                    contentDescription = "완성된 레몬 2칸 프레임",
+                    contentDescription = "완성된 레몬 인생네컷 프레임",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
                 val isWaitingSecond = status == "WAITING_SECOND"
-                val topLabel = if (isWaitingSecond) "업로드 완료!" else "위 칸 (선착순)"
-                val bottomLabel = if (isWaitingSecond) "대기중!" else "아래 칸"
+                val iUploadedFirst = isWaitingSecond && uid != null && uid == firstUid
 
                 Column(Modifier.fillMaxSize()) {
-                    SlotPreview(
-                        bitmap = topBitmap,
-                        dimmed = isWaitingSecond,
-                        label = topLabel,
+                    BlindSlot(
+                        isHidden = isWaitingSecond,
+                        label = when {
+                            !isWaitingSecond -> "위 칸 (오늘 첫 컷)"
+                            iUploadedFirst -> "업로드 완료\n상대방 기다리는 중"
+                            else -> "상대방 업로드 완료\n내 컷을 올려줘!"
+                        },
                         modifier = Modifier.weight(1f)
                     )
-                    SlotPreview(
-                        bitmap = bottomBitmap,
-                        dimmed = isWaitingSecond,
-                        label = bottomLabel,
+                    BlindSlot(
+                        isHidden = true,
+                        label = if (isWaitingSecond) "비공개 대기중" else "아래 칸",
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
 
-        if (status == "COMPLETED" && composedBitmap != null) {
+        if (isCompleted && composedBitmap != null) {
             Button(
                 onClick = {
                     val saved = LemonComposer.saveToGallery(context, composedBitmap, "lemon_$dateKey")
                     val toastText = if (saved) "갤러리에 저장했어!" else "저장 실패"
                     Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
                 },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFFFFEB3B),
+                    contentColor = Color(0xFF121212)
+                ),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("완성본 갤러리에 저장")
+                Text("완성본 갤러리에 저장", fontWeight = FontWeight.Bold)
             }
         } else {
+            val alreadyUploadedMine = status == "WAITING_SECOND" && uid != null && uid == firstUid
             Button(
                 onClick = { picker.launch("image/*") },
-                enabled = !isUploading,
+                enabled = !isUploading && !alreadyUploadedMine,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFFFFEB3B),
+                    contentColor = Color(0xFF121212),
+                    disabledContainerColor = Color(0xFF3A3A3A),
+                    disabledContentColor = Color(0xFFE0E0E0)
+                ),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(if (isUploading) "업로드 중..." else "오늘 셀카 올리기")
+                Text(
+                    text = when {
+                        isUploading -> "업로드 중..."
+                        alreadyUploadedMine -> "오늘 컷 완료 (상대방 대기)"
+                        else -> "오늘 셀카 올리기"
+                    },
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }
 }
 
 @Composable
-private fun SlotPreview(
-    bitmap: Bitmap?,
-    dimmed: Boolean,
+private fun BlindSlot(
+    isHidden: Boolean,
     label: String,
     modifier: Modifier = Modifier
 ) {
+    val bgColor = if (isHidden) Color(0xFF383838) else Color(0xFF242424)
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(6.dp)
-            .background(Color.White),
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .background(bgColor),
         contentAlignment = Alignment.Center
     ) {
-        if (bitmap != null) {
-            Image(
-                bitmap = bitmap.asImageBitmap(),
-                contentDescription = label,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-        if (dimmed || bitmap == null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0x99000000)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = label,
-                    color = Color.White,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
+        Text(
+            text = label,
+            color = Color(0xFFF5F5F5),
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold
+        )
     }
 }
