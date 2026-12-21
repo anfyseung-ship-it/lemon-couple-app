@@ -62,7 +62,7 @@ fun LemonBoothApp() {
         uid = result.user?.uid
     }
 
-    DisposableEffect(uid, roomCode, dateKey) {
+       DisposableEffect(uid, roomCode, dateKey) {
         val currentUid = uid
         if (currentUid == null) {
             onDispose { }
@@ -82,6 +82,7 @@ fun LemonBoothApp() {
             onDispose { reg.remove() }
         }
     }
+
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val currentUid = uid ?: return@rememberLauncherForActivityResult
