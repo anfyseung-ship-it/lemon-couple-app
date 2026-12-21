@@ -58,45 +58,69 @@ fun LemonBoothApp() {
     val dateLabel = remember { LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy.MM.dd")) }
 
     LaunchedEffect(Unit) {
-        val result = auth.signInAnonymously().await()
-        uid = result.user?.uid
+        try {
+            val result = auth.signInAnonymously().await()
+            uid = result.user?.uid
+        } catch (e: Exception) {
+            Toast.makeText(context, "인증 실패: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
     }
 
-         DisposableEffect(uid, roomCode, dateKey) {
+    LaunchedEffect(uid, roomCode, dateKey) {
+        if (uid == null) {
+            topBase64 = null
+            bottomBase64 = null
+            status = "EMPTY"
+        }
+    }
+
+    DisposableEffect(uid, roomCode, dateKey) {
         val currentUid = uid
-        if (currentUid == null) {
-            return@DisposableEffect onDispose { }
-        }
-
-        val docRef = db.collection("rooms").document("${roomCode}_$dateKey")
-        val reg = docRef.addSnapshotListener { snap, _ ->
-            if (snap != null && snap.exists()) {
-                topBase64 = snap.getString("topPhoto")
-                bottomBase64 = snap.getString("bottomPhoto")
-                status = snap.getString("status") ?: "EMPTY"
-            } else {
-                topBase64 = null
-                bottomBase64 = null
-                status = "EMPTY"
+        val cleanRoom = roomCode.trim().uppercase()
+        if (currentUid == null || cleanRoom.isBlank()) {
+            onDispose { }
+        } else {
+            val docRef = db.collection("rooms").document("${cleanRoom}_$dateKey")
+            val reg = docRef.addSnapshotListener { snap, _ ->
+                if (snap != null && snap.exists()) {
+                    topBase64 = snap.getString("topPhoto")
+                    bottomBase64 = snap.getString("bottomPhoto")
+                    status = snap.getString("status") ?: "EMPTY"
+                } else {
+                    topBase64 = null
+                    bottomBase64 = null
+                    status = "EMPTY"
+                }
             }
+            onDispose { reg.remove() }
         }
-
-        onDispose { reg.remove() }
     }
-
-
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        val currentUid = uid ?: return@rememberLauncherForActivityResult
-        if (uri == null) return@rememberLauncherForActivityResult
+        val currentUid = uid
+        val cleanRoom = roomCode.trim().uppercase()
+        if (currentUid == null || cleanRoom.isBlank() || uri == null) return@rememberLauncherForActivityResult
+
         scope.launch {
             isUploading = true
             try {
-                val bitmap = context.contentResolver.openInputStream(uri)?.use {
-                    BitmapFactory.decodeStream(it)
-                } ?: return@launch
-                val encoded = LemonComposer.bitmapToCompressedBase64(bitmap)
-                val docRef = db.collection("rooms").document("${roomCode}_$dateKey")
+                val bitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream)
+                }
+                if (bitmap == null) {
+                    Toast.makeText(context, "이미지를 불러올 수 없어요", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+
+                val encoded = try {
+                    LemonComposer.bitmapToCompressedBase64(bitmap)
+                } finally {
+                    if (!bitmap.isRecycled) {
+                        bitmap.recycle()
+                    }
+                }
+
+                val docRef = db.collection("rooms").document("${cleanRoom}_$dateKey")
 
                 db.runTransaction { tx ->
                     val snap = tx.get(docRef)
@@ -134,7 +158,9 @@ fun LemonBoothApp() {
     val composedBitmap = remember(topBitmap, bottomBitmap, status, dateLabel) {
         if (status == "COMPLETED") {
             LemonComposer.composeStrip(context, topBitmap, bottomBitmap, dateLabel)
-        } else null
+        } else {
+            null
+        }
     }
 
     Column(
@@ -168,17 +194,21 @@ fun LemonBoothApp() {
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
+                val isWaitingSecond = status == "WAITING_SECOND"
+                val topLabel = if (isWaitingSecond) "업로드 완료!" else "위 칸 (선착순)"
+                val bottomLabel = if (isWaitingSecond) "대기중!" else "아래 칸"
+
                 Column(Modifier.fillMaxSize()) {
                     SlotPreview(
                         bitmap = topBitmap,
-                        dimmed = status == "WAITING_SECOND",
-                        label = if (status == "WAITING_SECOND") "업로드 완료!" else "위 칸 (선착순)",
+                        dimmed = isWaitingSecond,
+                        label = topLabel,
                         modifier = Modifier.weight(1f)
                     )
                     SlotPreview(
                         bitmap = bottomBitmap,
-                        dimmed = status == "WAITING_SECOND",
-                        label = if (status == "WAITING_SECOND") "대기중!" else "아래 칸",
+                        dimmed = isWaitingSecond,
+                        label = bottomLabel,
                         modifier = Modifier.weight(1f)
                     )
                 }
