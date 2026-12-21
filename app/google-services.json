@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "158807408125",
+    "project_id": "lemon-couple",
+    "storage_bucket": "lemon-couple.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:158807408125:android:85b65d7cc64e42fecb6d94",
+        "android_client_info": {
+          "package_name": "com.couple.lemonbooth"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAvU4Iq5CqZXMLWvGTXKTpe3Rl1JJ2gxHA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
